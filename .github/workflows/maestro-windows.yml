@@ -1,0 +1,65 @@
+name: MAESTRO Rack MCP Windows
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6689e6e1e5b9f9d4c57f1344d3a53c401013cbb0
+          persist-credentials: false
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake make unzip zip curl zstd jq rsync
+      - name: Build and package the Windows plugin
+        shell: msys2 {0}
+        run: |
+          set -e
+          ./scripts/fetch-rack-sdk.sh win-x64
+          make -C plugins/RackMCP -j4 RACK_DIR=../../vendor/Rack-SDK
+          make -C plugins/RackMCP dist RACK_DIR=../../vendor/Rack-SDK
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Build and bundle the MCP server
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm --filter @rackmcp/mcp-server run bundle
+      - name: Collect artifacts and SHA-256 hashes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Path delivery | Out-Null
+          $plugin = @(Get-ChildItem plugins/RackMCP/dist -Filter '*win-x64.vcvplugin')
+          if ($plugin.Count -ne 1) { throw 'Expected exactly one Windows x64 plugin' }
+          Copy-Item $plugin[0].FullName delivery
+          Copy-Item apps/mcp-server/dist/bundle/rack-mcp-server.mjs delivery
+          Copy-Item apps/mcp-server/dist/bundle/rackwright.md delivery
+          Copy-Item LICENSE.md,LICENSE-MIT delivery
+          @(
+            'source=https://github.com/ColonelKernel/vcv-rack-mcp'
+            "source_commit=$(git rev-parse HEAD)"
+            "workflow_commit=$env:GITHUB_SHA"
+            "run=$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+            'target=Windows x64 / Rack SDK 2.6.6'
+          ) | Set-Content delivery/PROVENANCE.txt -Encoding ascii
+          Get-ChildItem delivery -File | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          } | Set-Content delivery/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MAESTRO-RackMCP-win-x64
+          path: delivery/
+          if-no-files-found: error
+          retention-days: 3
