@@ -23,6 +23,55 @@ std::string canonicalFingerprint(const json_t* value) {
     return sha256Hex(canonicalDumps(value));
 }
 
+static bool stringEquals(const json_t* value, const char* expected) {
+    const char* actual = json_string_value(value);
+    return actual && json_string_length(value) == strlen(expected) &&
+           strcmp(actual, expected) == 0;
+}
+
+static void removeSurgeRuntimeValue(json_t* params, size_t index) {
+    json_t* param = json_array_get(params, index);
+    json_t* savedIndex = json_object_get(param, "index");
+    json_t* valtype = json_object_get(param, "valtype");
+    if (json_is_integer(savedIndex) && json_integer_value(savedIndex) == static_cast<json_int_t>(index) &&
+        json_is_integer(valtype) && json_integer_value(valtype) == 2 &&
+        json_is_real(json_object_get(param, "val_f"))) {
+        json_object_del(param, "val_f");
+    }
+}
+
+std::string patchConcurrencyFingerprint(const json_t* patch) {
+    json_t* copy = json_deep_copy(patch);
+    if (!copy)
+        return canonicalFingerprint(patch);
+
+    // Surge XT 2.2.9.0 writes these modulated oscillator values in VCO.h,
+    // but never reads them. Preserve other models, versions and fields.
+    json_t* modules = json_object_get(copy, "modules");
+    for (size_t i = 0; i < json_array_size(modules); ++i) {
+        json_t* module = json_array_get(modules, i);
+        if (!stringEquals(json_object_get(module, "plugin"), "SurgeXTRack") ||
+            !stringEquals(json_object_get(module, "version"), "2.2.9.0")) {
+            continue;
+        }
+        const json_t* model = json_object_get(module, "model");
+        const bool modern = stringEquals(model, "SurgeXTOSCModern");
+        if (!modern && !stringEquals(model, "SurgeXTOSCFM2"))
+            continue;
+
+        json_t* data = json_object_get(module, "data");
+        json_t* specific = json_object_get(data, "modulespecific");
+        json_t* params = json_object_get(specific, "paramNatural");
+        removeSurgeRuntimeValue(params, 0);
+        if (modern)
+            removeSurgeRuntimeValue(params, 2);
+    }
+
+    std::string fingerprint = canonicalFingerprint(copy);
+    json_decref(copy);
+    return fingerprint;
+}
+
 static bool checkRec(const json_t* value, int depth, int maxDepth, long& nodes, long maxNodes,
                      size_t maxStringBytes) {
     if (depth > maxDepth)

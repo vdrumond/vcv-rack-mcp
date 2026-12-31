@@ -95,12 +95,12 @@ TEST_CASE("json limits: NaN and infinity are rejected") {
  * truncateUtf8 clamps untrusted plugin metadata (model descriptions, tag and
  * port names) to the schema bounds. Cutting mid-sequence would leave a
  * trailing fragment, and jansson's json_string() rejects invalid UTF-8 by
- * returning NULL — which would silently drop the field from the payload, or
+ * returning NULL - which would silently drop the field from the payload, or
  * take down the whole frame. So the invariant under test is not just "short
  * enough" but "still valid UTF-8, and still accepted by jansson".
  */
 TEST_CASE("truncateUtf8 never splits a multi-byte sequence") {
-    // "aé€𝄞" — 1, 2, 3 and 4-byte sequences back to back (10 bytes total).
+    // "a�???" - 1, 2, 3 and 4-byte sequences back to back (10 bytes total).
     const std::string mixed = "a\xC3\xA9\xE2\x82\xAC\xF0\x9D\x84\x9E";
     REQUIRE(mixed.size() == 10);
 
@@ -142,7 +142,7 @@ TEST_CASE("truncateUtf8 leaves short strings untouched") {
  * a NULL value sets nothing at all. Without the guard a module with an
  * unbounded param (Rack allows configParam with +/-INFINITY bounds) would ship
  * a payload missing a schema-required key rather than one carrying an explicit
- * null — a silent contract violation instead of an honest "unbounded".
+ * null - a silent contract violation instead of an honest "unbounded".
  */
 TEST_CASE("jansson drops a key when the value is a non-finite real") {
     const double inf = std::numeric_limits<double>::infinity();
@@ -162,4 +162,64 @@ TEST_CASE("jansson drops a key when the value is a non-finite real") {
     CHECK(json_object_size(o) == 1);
     CHECK(json_is_null(json_object_get(o, "minValue")));
     json_decref(o);
+}
+
+TEST_CASE("patch fingerprint only ignores observed Surge XT 2.2.9.0 runtime floats") {
+    json_t* patch = json_loads(R"({
+        "modules":[{"plugin":"SurgeXTRack","version":"2.2.9.0","model":"SurgeXTOSCModern",
+            "params":[{"id":0,"value":0.5}],
+            "data":{"modulespecific":{"halfbandM":4,"paramNatural":[
+                {"index":0,"valtype":2,"val_f":0.1},
+                {"index":1,"valtype":2,"val_f":0.2},
+                {"index":2,"valtype":2,"val_f":0.3}]}}}],
+        "cables":[{"id":10,"inputId":0,"outputId":0}]
+    })", 0, NULL);
+    REQUIRE(patch);
+    json_t* module = json_array_get(json_object_get(patch, "modules"), 0);
+    json_t* data = json_object_get(json_object_get(module, "data"), "modulespecific");
+    json_t* params = json_object_get(data, "paramNatural");
+    json_t* row0 = json_array_get(params, 0);
+    json_t* row2 = json_array_get(params, 2);
+
+    const auto original = patchConcurrencyFingerprint(patch);
+    json_object_set_new(row0, "val_f", json_real(0.8));
+    json_object_set_new(row2, "val_f", json_real(0.9));
+    const auto serialized = canonicalDumps(patch);
+    CHECK(original == patchConcurrencyFingerprint(patch));
+    CHECK(serialized == canonicalDumps(patch));
+
+    SUBCASE("Rack parameters still conflict") {
+        json_t* knob = json_array_get(json_object_get(module, "params"), 0);
+        json_object_set_new(knob, "value", json_real(0.7));
+        CHECK(original != patchConcurrencyFingerprint(patch));
+    }
+    SUBCASE("cables still conflict") {
+        json_t* cable = json_array_get(json_object_get(patch, "cables"), 0);
+        json_object_set_new(cable, "inputId", json_integer(1));
+        CHECK(original != patchConcurrencyFingerprint(patch));
+    }
+    SUBCASE("persistent state still conflicts") {
+        json_object_set_new(data, "halfbandM", json_integer(8));
+        CHECK(original != patchConcurrencyFingerprint(patch));
+    }
+    SUBCASE("unobserved indexes still conflict") {
+        json_object_set_new(json_array_get(params, 1), "val_f", json_real(0.4));
+        CHECK(original != patchConcurrencyFingerprint(patch));
+    }
+    SUBCASE("FM2 ignores index zero only") {
+        json_object_set_new(module, "model", json_string("SurgeXTOSCFM2"));
+        const auto fm = patchConcurrencyFingerprint(patch);
+        json_object_set_new(row0, "val_f", json_real(0.6));
+        CHECK(fm == patchConcurrencyFingerprint(patch));
+        json_object_set_new(row2, "val_f", json_real(0.7));
+        CHECK(fm != patchConcurrencyFingerprint(patch));
+    }
+    SUBCASE("other plugin versions and models use the complete fingerprint") {
+        json_object_set_new(module, "version", json_string("2.2.10.0"));
+        CHECK(canonicalFingerprint(patch) == patchConcurrencyFingerprint(patch));
+        json_object_set_new(module, "version", json_string("2.2.9.0"));
+        json_object_set_new(module, "model", json_string("SurgeXTOSCSine"));
+        CHECK(canonicalFingerprint(patch) == patchConcurrencyFingerprint(patch));
+    }
+    json_decref(patch);
 }

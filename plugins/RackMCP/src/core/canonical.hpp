@@ -16,6 +16,9 @@ std::string canonicalDumps(const json_t* value);
 /** SHA-256 hex of the canonical dump. */
 std::string canonicalFingerprint(const json_t* value);
 
+/** Patch concurrency fingerprint. Does not change the serialized patch. */
+std::string patchConcurrencyFingerprint(const json_t* patch);
+
 /**
  * JSON boundary guard (spec section 14): depth, node count, and string size
  * limits, plus rejection of NaN/infinity reals. Returns false when violated.

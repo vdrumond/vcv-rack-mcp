@@ -1,6 +1,8 @@
 name: MAESTRO Rack MCP Windows
 on:
   workflow_dispatch:
+  push:
+    branches: [maestro/fingerprint-hotfix-06.6.2]
 permissions:
   contents: read
 jobs:
@@ -10,12 +12,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 6689e6e1e5b9f9d4c57f1344d3a53c401013cbb0
           persist-credentials: false
       - uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW64
           install: mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake make unzip zip curl zstd jq rsync
+      - name: Run C++ regression tests
+        shell: pwsh
+        run: |
+          cmake -S tests/cpp -B tests/cpp-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build tests/cpp-build --config Debug
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir tests/cpp-build --output-on-failure -C Debug
       - name: Build and package the Windows plugin
         shell: msys2 {0}
         run: |
@@ -47,7 +56,7 @@ jobs:
           Copy-Item apps/mcp-server/dist/bundle/rackwright.md delivery
           Copy-Item LICENSE.md,LICENSE-MIT delivery
           @(
-            'source=https://github.com/ColonelKernel/vcv-rack-mcp'
+            "source=$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
             "source_commit=$(git rev-parse HEAD)"
             "workflow_commit=$env:GITHUB_SHA"
             "run=$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
