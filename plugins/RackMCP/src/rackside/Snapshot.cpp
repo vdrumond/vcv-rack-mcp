@@ -24,7 +24,7 @@ using namespace rack;
 
 /**
  * jansson's json_real() returns NULL for NaN/infinity, and
- * json_object_set_new() with a NULL value sets nothing - the key would simply
+ * json_object_set_new() with a NULL value sets nothing — the key would simply
  * vanish from the payload and break the strict output schema. Rack allows
  * unbounded params (configParam with +/-INFINITY bounds), so emit an explicit
  * null for a non-finite value instead: "unbounded", not "missing".
@@ -371,8 +371,8 @@ json_t* buildModelCatalog(const std::string& cursor, int limit, const std::strin
 
 /**
  * Model metadata is immutable for a given plugin version within one Rack run,
- * so the expensive part - instantiating a throwaway engine module on the UI
- * thread - is done once per plugin/model/version and the result replayed.
+ * so the expensive part — instantiating a throwaway engine module on the UI
+ * thread — is done once per plugin/model/version and the result replayed.
  * The cache stores the serialized payload rather than a live json_t*: reparsing
  * a few KB is nothing next to constructing a DSP module, and it keeps refcount
  * ownership entirely inside this function.

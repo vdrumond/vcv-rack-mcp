@@ -95,12 +95,12 @@ TEST_CASE("json limits: NaN and infinity are rejected") {
  * truncateUtf8 clamps untrusted plugin metadata (model descriptions, tag and
  * port names) to the schema bounds. Cutting mid-sequence would leave a
  * trailing fragment, and jansson's json_string() rejects invalid UTF-8 by
- * returning NULL - which would silently drop the field from the payload, or
+ * returning NULL — which would silently drop the field from the payload, or
  * take down the whole frame. So the invariant under test is not just "short
  * enough" but "still valid UTF-8, and still accepted by jansson".
  */
 TEST_CASE("truncateUtf8 never splits a multi-byte sequence") {
-    // "a�???" - 1, 2, 3 and 4-byte sequences back to back (10 bytes total).
+    // "aé€𝄞" — 1, 2, 3 and 4-byte sequences back to back (10 bytes total).
     const std::string mixed = "a\xC3\xA9\xE2\x82\xAC\xF0\x9D\x84\x9E";
     REQUIRE(mixed.size() == 10);
 
@@ -142,7 +142,7 @@ TEST_CASE("truncateUtf8 leaves short strings untouched") {
  * a NULL value sets nothing at all. Without the guard a module with an
  * unbounded param (Rack allows configParam with +/-INFINITY bounds) would ship
  * a payload missing a schema-required key rather than one carrying an explicit
- * null - a silent contract violation instead of an honest "unbounded".
+ * null — a silent contract violation instead of an honest "unbounded".
  */
 TEST_CASE("jansson drops a key when the value is a non-finite real") {
     const double inf = std::numeric_limits<double>::infinity();
